@@ -56,6 +56,8 @@ func Check(v store.VPN) (Summary, error) {
 			return Summary{}, errors.New("ブラウザで Tailscale にログインしてください")
 		}
 		return Summary{Target: s.Tailnet}, nil
+	case "cf":
+		return checkCloudflare(v)
 	}
 	return Summary{}, fmt.Errorf("この種類の VPN にはまだ対応していません: %s", v.Type)
 }
@@ -92,6 +94,8 @@ func open(ctx context.Context, v store.VPN, target string) (Tunnel, error) {
 		return openL2TP(ctx, v)
 	case "ts":
 		return openTailscale(ctx, v)
+	case "cf":
+		return openCloudflare(ctx, v, target)
 	}
 	return nil, fmt.Errorf("この種類の VPN にはまだ対応していません: %s", v.Type)
 }

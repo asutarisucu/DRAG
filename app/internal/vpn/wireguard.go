@@ -213,6 +213,10 @@ func openWireGuard(ctx context.Context, v store.VPN, target string) (Tunnel, err
 	if err != nil {
 		return nil, err
 	}
+	return startWireGuard(ctx, c, target)
+}
+
+func startWireGuard(ctx context.Context, c *wgConfig, target string) (*wgTunnel, error) {
 	uapi, err := c.uapi(ctx)
 	if err != nil {
 		return nil, err

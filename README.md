@@ -83,6 +83,10 @@ VPN は DRAG の中で張り、Windows のネットワークの設定やほか�
 - AnyConnect 互換
 - L2TP/IPsec
 - Tailscale
+- Cloudflare One
+
+Cloudflare One は DRAG の窓で組織にログインし、DRAG を組織の端末の1つとして登録します。
+つなぐときの通信方式は WireGuard です。
 
 保存した VPN は、鍵とパスワードごと Windows の DPAPI で暗号化して PC に置きます。
 

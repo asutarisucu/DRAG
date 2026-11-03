@@ -47,6 +47,7 @@ type core struct {
 	fs       *fileState
 	tunnels  tunnels
 	tsLogins tsLogins
+	cfLogins cfLogins
 	asks     agentAsks
 }
 
@@ -76,6 +77,7 @@ func NewApp() *App {
 		shells:   map[string]*openShell{},
 		tunnels:  tunnels{m: map[string]*tunnel{}},
 		tsLogins: tsLogins{m: map[string]*tsvpn.Node{}},
+		cfLogins: cfLogins{m: map[string]string{}},
 		asks:     agentAsks{m: map[string]chan bool{}},
 	}}
 }

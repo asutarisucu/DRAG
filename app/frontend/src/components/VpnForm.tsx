@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CheckVPN, TailscaleLogin, TailscaleWait, UpdateVPN, VPNDetail } from '../../wailsjs/go/main/App'
+import { CheckVPN, CloudflareLogin, TailscaleLogin, TailscaleWait, UpdateVPN, VPNDetail } from '../../wailsjs/go/main/App'
 import { main, vpn } from '../../wailsjs/go/models'
 import { Icon } from './Icon'
 import { Modal } from './Modal'
 
 // VPN の種類。並びは画面に出す順。
 // file は設定ファイルをそのまま使う種類で、そうでない種類はサーバーとユーザー名とパスワードで入る。
-// Tailscale だけは、ブラウザでログインして DRAG を tailnet の端末の1つにする
+// Tailscale と Cloudflare One は、ブラウザでログインして DRAG を tailnet や組織の端末の1つにする
 export const VPN_TYPES: { type: string; file: boolean }[] = [
   { type: 'wg', file: true },
   { type: 'ovpn', file: true },
@@ -16,6 +16,7 @@ export const VPN_TYPES: { type: string; file: boolean }[] = [
   { type: 'ac', file: false },
   { type: 'l2tp', file: false },
   { type: 'ts', file: false },
+  { type: 'cf', file: false },
 ]
 
 export type VpnCheck = { sum: vpn.Summary | null; error: string }
@@ -43,7 +44,7 @@ export function VpnForm({ value, onChange, check, onCheck, configRef, userRef, e
   onCheck: (c: VpnCheck) => void
   configRef: React.RefObject<HTMLTextAreaElement | null>
   userRef: React.RefObject<HTMLInputElement | null>
-  edit?: { tailnet: string }
+  edit?: { target: string }
 }) {
   const { t } = useTranslation()
   const file = useRef<HTMLInputElement>(null)
@@ -51,6 +52,7 @@ export function VpnForm({ value, onChange, check, onCheck, configRef, userRef, e
   const [typing, setTyping] = useState(false)
   const [caName, setCaName] = useState('')
   const [ts, setTs] = useState({ busy: false, ok: false, text: '' })
+  const [cf, setCf] = useState({ team: '', busy: false, ok: false, text: '' })
   const kind = VPN_TYPES.find(x => x.type === value.type) ?? VPN_TYPES[0]
   const set = (k: keyof main.VPNInput, v: string) => {
     onChange(new main.VPNInput({ ...value, [k]: v }))
@@ -91,6 +93,19 @@ export function VpnForm({ value, onChange, check, onCheck, configRef, userRef, e
     }
   }
 
+  // Cloudflare One は、Go が DRAG の窓で組織のページを開き、ログインが済んだら端末を登録する
+  const cfLogin = async () => {
+    setCf(c => ({ ...c, busy: true, ok: false, text: t('vpn.cfWait') }))
+    try {
+      const info = await CloudflareLogin(cf.team, t('vpn.cfWindow'))
+      onChange(new main.VPNInput({ ...value, config: info.id, name: value.name.trim() ? value.name : info.team }))
+      if (check.error) onCheck({ ...check, error: '' })
+      setCf(c => ({ ...c, busy: false, ok: true, text: t('vpn.cfDone', { team: info.team, address: info.address }) }))
+    } catch (err) {
+      setCf(c => ({ ...c, busy: false, ok: false, text: String(err) }))
+    }
+  }
+
   const login = (
     <div className="grid grid-cols-2 gap-x-3">
       <label><span className={label}>{t('vpn.user')}</span><input ref={userRef} className={`${input} w-full`} value={value.user} onChange={e => set('user', e.target.value)} spellCheck={false} /></label>
@@ -111,10 +126,23 @@ export function VpnForm({ value, onChange, check, onCheck, configRef, userRef, e
         ? <>
           <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2" data-vpn-ts>
             {edit
-              ? <span className="min-w-0 text-[12px] text-ok">{t('vpn.tsLoggedIn', { tailnet: edit.tailnet })}</span>
+              ? <span className="min-w-0 text-[12px] text-ok">{t('vpn.tsLoggedIn', { tailnet: edit.target })}</span>
               : <>
                 <button type="button" className={smallBtn} disabled={ts.busy} onClick={tsLogin}>{t('vpn.tsLogin')}</button>
                 {ts.text && <span className={`min-w-0 text-[12px] ${ts.ok ? 'text-ok' : ts.busy ? 'text-muted' : 'text-err'}`}>{ts.text}</span>}
+              </>}
+          </div>
+          {error}
+        </>
+        : value.type === 'cf'
+        ? <>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-2" data-vpn-cf>
+            {edit
+              ? <span className="min-w-0 text-[12px] text-ok">{t('vpn.cfLoggedIn', { team: edit.target })}</span>
+              : <>
+                <input className={`${input} w-[180px]`} value={cf.team} onChange={e => setCf({ ...cf, team: e.target.value })} placeholder={t('vpn.cfTeam')} aria-label={t('vpn.cfTeam')} spellCheck={false} disabled={cf.busy} />
+                <button type="button" className={smallBtn} disabled={cf.busy || !cf.team.trim()} onClick={cfLogin}>{t('vpn.cfLogin')}</button>
+                {cf.text && <span className={`min-w-0 text-[12px] ${cf.ok ? 'text-ok' : cf.busy ? 'text-muted' : 'text-err'}`}>{cf.text}</span>}
               </>}
           </div>
           {error}
@@ -202,7 +230,7 @@ export function VpnEdit({ vpn, onClose, onSaved }: { vpn: main.VPNInfo; onClose:
     <Modal title={t('vpn.editTitle')} width={560} onClose={onClose}>
       <form className="flex flex-col gap-[18px]" onSubmit={save} data-vpn-edit>
         {value
-          ? <VpnForm value={value} onChange={setValue} check={check} onCheck={setCheck} configRef={configRef} userRef={userRef} edit={{ tailnet: vpn.summary.target }} />
+          ? <VpnForm value={value} onChange={setValue} check={check} onCheck={setCheck} configRef={configRef} userRef={userRef} edit={{ target: vpn.summary.target }} />
           : check.error && <span className="text-[12px] text-err">{check.error}</span>}
         <div className="flex items-center justify-end gap-2">
           <button type="button" className="btn" onClick={onClose}>{t('vpn.cancel')}</button>

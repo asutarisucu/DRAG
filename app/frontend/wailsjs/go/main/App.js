@@ -38,6 +38,10 @@ export function CloseShell(arg1) {
   return window['go']['main']['App']['CloseShell'](arg1);
 }
 
+export function CloudflareLogin(arg1, arg2) {
+  return window['go']['main']['App']['CloudflareLogin'](arg1, arg2);
+}
+
 export function Connect(arg1) {
   return window['go']['main']['App']['Connect'](arg1);
 }

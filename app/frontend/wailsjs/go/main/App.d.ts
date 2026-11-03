@@ -24,6 +24,8 @@ export function CheckVPN(arg1:main.VPNInput):Promise<vpn.Summary>;
 
 export function CloseShell(arg1:string):Promise<void>;
 
+export function CloudflareLogin(arg1:string,arg2:string):Promise<main.CFLogin>;
+
 export function Connect(arg1:main.ConnectRequest):Promise<main.ConnectResult>;
 
 export function ConnectVPN(arg1:string,arg2:string):Promise<vpn.Summary>;

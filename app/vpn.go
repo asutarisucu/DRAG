@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/asutarisucu/DRAG/app/internal/store"
 	"github.com/asutarisucu/DRAG/app/internal/vpn"
+	"github.com/asutarisucu/DRAG/app/internal/vpn/cfone"
 	"github.com/asutarisucu/DRAG/app/internal/vpn/tsvpn"
 )
 
@@ -37,7 +39,7 @@ type tunnel struct {
 type VPNInput struct {
 	Name     string `json:"name"`
 	Type     string `json:"type"`
-	Config   string `json:"config"` // WireGuard の .conf か OpenVPN の .ovpn の中身
+	Config   string `json:"config"` // WireGuard の .conf か OpenVPN の .ovpn の中身。Tailscale と Cloudflare One はログインの番号
 	Server   string `json:"server"` // IKEv2 などのつなぎ先
 	CA       string `json:"ca"`     // サーバーの証明書を確かめる CA (PEM)
 	Group    string `json:"group"`  // AnyConnect 互換のグループ
@@ -91,6 +93,7 @@ func (a *App) VPNs() ([]VPNInfo, error) {
 func (a *App) CheckVPN(in VPNInput) (vpn.Summary, error) {
 	v := in.store()
 	a.tsLogins.saved(&v)
+	a.cfLogins.saved(&v)
 	return vpn.Check(v)
 }
 
@@ -98,6 +101,7 @@ func (a *App) CheckVPN(in VPNInput) (vpn.Summary, error) {
 func (a *App) AddVPN(in VPNInput) (VPNInfo, error) {
 	v := in.store()
 	login := a.tsLogins.saved(&v)
+	cfLogin := a.cfLogins.saved(&v)
 	sum, err := vpn.Check(v)
 	if err != nil {
 		return VPNInfo{}, err
@@ -113,6 +117,7 @@ func (a *App) AddVPN(in VPNInput) (VPNInfo, error) {
 		return VPNInfo{}, err
 	}
 	a.tsLogins.drop(login)
+	a.cfLogins.drop(cfLogin)
 	return VPNInfo{ID: v.ID, Name: v.Name, Type: v.Type, Summary: sum, Servers: []string{}}, nil
 }
 
@@ -123,14 +128,14 @@ func (a *App) VPNDetail(id string) (VPNInput, error) {
 		return VPNInput{}, err
 	}
 	in := VPNInput{Name: v.Name, Type: v.Type, Config: v.Config, Server: v.Server, CA: v.CA, Group: v.Group, User: v.User}
-	if v.Type == "ts" {
+	if v.Type == "ts" || v.Type == "cf" {
 		in.Config = "" // 端末の鍵は渡さない
 	}
 	return in, nil
 }
 
 // UpdateVPN は保存した VPN を書き換える。種類は変えない。パスワードと事前共有キーは、空なら今のまま。
-// Tailscale はログインを変えず、名前だけを書き換える
+// Tailscale と Cloudflare One はログインを変えず、名前だけを書き換える
 func (a *App) UpdateVPN(id string, in VPNInput) (VPNInfo, error) {
 	if err := a.vpnIdle(id); err != nil {
 		return VPNInfo{}, err
@@ -147,7 +152,7 @@ func (a *App) UpdateVPN(id string, in VPNInput) (VPNInfo, error) {
 	if v.PSK == "" {
 		v.PSK = old.PSK
 	}
-	if v.Type == "ts" {
+	if v.Type == "ts" || v.Type == "cf" {
 		v.Config = old.Config
 	}
 	sum, err := vpn.Check(v)
@@ -389,4 +394,73 @@ func (l *tsLogins) drop(id string) {
 	if n != nil {
 		n.Close()
 	}
+}
+
+// cfLogins は、接続の画面で済ませた Cloudflare One の登録。VPN を足すか 10 分たつまで、保存する中身を持つ
+type cfLogins struct {
+	mu sync.Mutex
+	m  map[string]string
+}
+
+// CFLogin は済ませた登録。ID は、VPN を足すときに Config に入れる番号
+type CFLogin struct {
+	ID      string `json:"id"`
+	Team    string `json:"team"`
+	Address string `json:"address"`
+}
+
+// CloudflareLogin は、組織のログインのページを DRAG の窓で開き、ログインが済んだら DRAG を組織の端末として登録する。
+// title はその窓の題で、画面の言語に合わせて渡す
+func (a *App) CloudflareLogin(team, title string) (CFLogin, error) {
+	team = strings.ToLower(strings.TrimSpace(team))
+	check, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	err := cfone.CheckTeam(check, team)
+	cancel()
+	if err != nil {
+		return CFLogin{}, err
+	}
+	// 窓は、ログインが済むか利用者が閉じるまで開いておく
+	link, err := cfone.Login(context.Background(), team, title, filepath.Join(configDir(), "cflogin"))
+	if err != nil {
+		return CFLogin{}, err
+	}
+	_, token, err := cfone.ParseCallback(link)
+	if err != nil {
+		return CFLogin{}, err
+	}
+	reg, cancelReg := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelReg()
+	s, err := cfone.Register(reg, team, token)
+	if err != nil {
+		return CFLogin{}, err
+	}
+	id := rand.Text()
+	a.cfLogins.mu.Lock()
+	a.cfLogins.m[id] = s.String()
+	a.cfLogins.mu.Unlock()
+	time.AfterFunc(10*time.Minute, func() { a.cfLogins.drop(id) })
+	return CFLogin{ID: id, Team: s.Team, Address: s.Address4}, nil
+}
+
+// saved は、Cloudflare One の VPN の Config に入っているログインの番号を、保存する中身に置き換える。番号を返す
+func (l *cfLogins) saved(v *store.VPN) string {
+	if v.Type != "cf" {
+		return ""
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	id := v.Config
+	saved := l.m[id]
+	if saved == "" {
+		v.Config = ""
+		return ""
+	}
+	v.Config = saved
+	return id
+}
+
+func (l *cfLogins) drop(id string) {
+	l.mu.Lock()
+	delete(l.m, id)
+	l.mu.Unlock()
 }

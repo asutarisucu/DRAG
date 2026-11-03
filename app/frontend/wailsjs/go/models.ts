@@ -69,6 +69,22 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class CFLogin {
+	    id: string;
+	    team: string;
+	    address: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CFLogin(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.team = source["team"];
+	        this.address = source["address"];
+	    }
+	}
 	export class ConnectRequest {
 	    name: string;
 	    host: string;
