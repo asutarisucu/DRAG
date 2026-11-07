@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
+import { ClipboardGetText, ClipboardSetText } from '../../wailsjs/runtime/runtime'
+import { isRemote } from '../remote'
 import { useSettings, type Settings } from '../settings'
 
 export type TermSize = { cols: number; rows: number }
@@ -57,6 +59,21 @@ export function useXterm(host: React.RefObject<HTMLDivElement | null>, fontSize:
     })
     ro.observe(el)
 
+    // 選択したらコピーし、右クリックで貼り付ける。スマホは長押しでも contextmenu が来るので、PC の画面だけにする
+    const paste = (e: MouseEvent) => {
+      e.preventDefault()
+      // vim などがマウスを受け取っている間は右クリックもそのアプリへ送られるので、Shift を押したときだけ貼り付ける
+      if (term.modes.mouseTrackingMode !== 'none' && !e.shiftKey) return
+      ClipboardGetText().then(text => { if (text) term.paste(text) })
+    }
+    if (!isRemote) {
+      term.onSelectionChange(() => {
+        const text = term.getSelection()
+        if (text) ClipboardSetText(text)
+      })
+      el.addEventListener('contextmenu', paste)
+    }
+
     // xterm.js 6.0.0 は指でスクロールバックを動かさない。縦に動かしたときだけ受け取って行を送り、横は外側のスクロールに任せる
     let touch: { x: number; y: number; dir: '' | 'x' | 'y'; rest: number } | null = null
     const start = (e: TouchEvent) => {
@@ -89,6 +106,7 @@ export function useXterm(host: React.RefObject<HTMLDivElement | null>, fontSize:
     el.addEventListener('touchend', end)
     return () => {
       ro.disconnect()
+      el.removeEventListener('contextmenu', paste)
       el.removeEventListener('touchstart', start)
       el.removeEventListener('touchmove', move)
       el.removeEventListener('touchend', end)
