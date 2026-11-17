@@ -12,7 +12,7 @@ import (
 	"sync"
 )
 
-// Server は保存済みのサーバー。パスワードは保存しない
+// Server は保存済みのサーバー。パスワードはここには書かず、保存を選んだものだけ passwords.dat に置く
 type Server struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
@@ -22,6 +22,8 @@ type Server struct {
 	Auth    string `json:"auth"` // "pass" か "key"
 	KeyFile string `json:"keyFile"`
 	VPN     string `json:"vpn,omitempty"` // 通す VPN の番号 (vpns.dat)。VPN なしなら空
+	// SavePassword なら、パスワード (鍵のときはパスフレーズ) を passwords.dat に保存してあり、次からは打たずにつなぐ
+	SavePassword bool `json:"savePassword,omitempty"`
 }
 
 // Servers は servers.json に保存済みのサーバーを持つ

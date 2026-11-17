@@ -15,7 +15,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -32,12 +34,25 @@ import (
 // agentDev は、エージェントを1台の端末として扱うときの名前。sudo モードはこの端末のものになる
 const agentDev = "agent"
 
-// agentMethods は、エージェントから呼べるメソッド
+// agentMethods は、エージェントから呼べるメソッド。PC の画面でできる操作をそろえる。
+// 入れないのは、エージェントの頼みへの答えと確かめの切り替え (AnswerAgent, SetAgentAsk)、
+// PC に窓を出すもの (PickUploadFiles, Download。代わりに Upload にパスを渡し、DownloadTo を使う)、
+// PC の画面のための登録の QR (NewPairing。代わりに AgentPair)、通知領域の言語 (SetLanguage)
 var agentMethods = map[string]bool{
 	"AgentPair": true, "PhoneState": true, "PhoneDevices": true, "PhoneHistory": true, "RevokePhone": true,
 	"SetPhoneLAN": true, "SetPhonePublic": true,
-	"Servers": true, "SavedServers": true, "Connect": true, "Disconnect": true, "EnableSudo": true, "DisableSudo": true,
-	"Exec": true, "ListDir": true, "OpenText": true, "WriteText": true,
+	"Servers": true, "SavedServers": true, "RemoveSavedServer": true, "Connect": true, "Reconnect": true, "Probe": true, "Disconnect": true,
+	"EnableSudo": true, "DisableSudo": true, "Sessions": true,
+	"Exec": true, "ListDir": true, "Stat": true, "DirUsage": true, "OpenText": true, "WriteText": true, "SaveText": true, "ReadImage": true,
+	"NewEntry": true, "RenameEntry": true, "PasteEntry": true, "TrashEntry": true, "TrashList": true, "TrashDelete": true, "RestoreEntry": true,
+	"Upload": true, "DownloadTo": true,
+	"OpenShell": true, "OtherShells": true, "ShellRead": true, "ShellCwd": true, "ShellInput": true, "ShellResize": true, "CloseShell": true,
+	"LogTail": true, "LogFollow": true, "LogStream": true, "LogRead": true, "LogStop": true,
+	"ArchiveOpen": true, "ArchiveRead": true, "ArchiveClose": true,
+	"History": true, "Processes": true, "Mounts": true, "BigDirs": true, "Network": true,
+	"Services": true, "ServiceAction": true, "Docker": true, "DockerAction": true, "DockerVolumeSizes": true, "DockerMounts": true, "DockerStats": true,
+	"VPNs": true, "CheckVPN": true, "AddVPN": true, "VPNDetail": true, "UpdateVPN": true, "DeleteVPN": true, "ConnectVPN": true,
+	"TailscaleLogin": true, "TailscaleWait": true, "CloudflareLogin": true,
 }
 
 // agentInfo は agent.json の中身。dragctl はこれを読んでつなぐ
@@ -126,22 +141,37 @@ func (a *App) agentHandler(token string) http.Handler {
 }
 
 // agentCall は、エージェントからの呼び出しを、エージェントの端末の App のメソッドに渡す。
-// スマホの登録と待ち受けにかかわる操作は、スマホの履歴に残す
+// スマホからの操作と同じものと、エージェントだけの操作 (agentNote) を、スマホの履歴に残す
 func (a *App) agentCall(method string, raw []json.RawMessage) (any, error) {
 	if !agentMethods[method] {
 		return nil, fmt.Errorf("エージェントからは使えません: %s", method)
 	}
+	// シェルに打った行は、シェルに送る前に組み立てて確かめる
+	lines := a.audit(phone.Device{ID: agentDev}, method, raw)
 	res, err := invoke(&App{core: a.core, dev: agentDev}, method, raw)
 	if err != nil {
 		return nil, err
 	}
-	if what := agentNote(method, raw); what != "" && a.phone != nil {
-		a.phone.Note("agent", "", what)
+	if r, ok := res.(ConnectResult); ok && r.Error != "" {
+		return res, nil
+	}
+	// WireGuard と OpenVPN の設定には秘密鍵が入っているので、エージェントには渡さない。UpdateVPN は空なら今のままにする
+	if in, ok := res.(VPNInput); ok {
+		in.Config = ""
+		res = in
+	}
+	if what := agentNote(method, raw); what != "" {
+		lines = append(lines, what)
+	}
+	if a.phone != nil {
+		for _, l := range lines {
+			a.phone.Note("agent", "", l)
+		}
 	}
 	return res, nil
 }
 
-// agentNote は、履歴に残すエージェントの操作の文。残さないものは空。スマホの登録 URL は AgentPair が自分で残す
+// agentNote は、履歴に残すエージェントだけの操作の文。残さないものは空。スマホの登録 URL は AgentPair が自分で残す
 func agentNote(method string, raw []json.RawMessage) string {
 	arg := func(i int) string {
 		var v any
@@ -158,6 +188,20 @@ func agentNote(method string, raw []json.RawMessage) string {
 		return "LAN 内の待ち受けを " + onOff[arg(0)]
 	case "SetPhonePublic":
 		return "直接公開を " + onOff[arg(0)]
+	case "Exec":
+		return "コマンド " + arg(1)
+	case "WriteText":
+		return "保存 " + arg(1)
+	case "Upload":
+		return fmt.Sprintf("アップロード %s → %s", arg(1), arg(2))
+	case "DownloadTo":
+		return fmt.Sprintf("ダウンロード %s → %s", arg(1), arg(2))
+	case "RemoveSavedServer":
+		return "保存済みのサーバーを削除 " + arg(0)
+	case "UpdateVPN":
+		return "VPN を編集 " + arg(0)
+	case "DeleteVPN":
+		return "VPN を削除 " + arg(0)
 	}
 	return ""
 }
@@ -272,4 +316,123 @@ func (a *App) WriteText(serverID, p, text string) error {
 	}
 	_, err = s.WriteText(p, text, 0, true)
 	return err
+}
+
+// DownloadTo は、サーバーのファイルを PC の local へ書く。フォルダなら zip にする。
+// PC の画面の Download は保存先を聞く窓を出すので、エージェントはこちらでパスを渡す
+func (a *App) DownloadTo(serverID, p, local string) error {
+	if !filepath.IsAbs(local) {
+		return errors.New("保存先は PC の絶対パスで指定してください")
+	}
+	s, err := a.server(serverID)
+	if err != nil {
+		return err
+	}
+	return s.Download(p, local, func(int64, int64) {})
+}
+
+// AgentText は、エージェントが読みに来るシェルとログの出力。エージェントはイベントを受けられないので、
+// 通算の位置 (End) を渡し、次はそこから後ろを読みに来てもらう
+type AgentText struct {
+	Text  string `json:"text"`
+	End   int64  `json:"end"`             // 次に読むときの from
+	Lost  bool   `json:"lost,omitempty"`  // from より後ろの頭の部分が、残しておく量を超えて消えた
+	Fg    string `json:"fg,omitempty"`    // シェルの前面のコマンド。シェル自身なら空
+	Ended bool   `json:"ended,omitempty"` // ログの追従が止まった
+	Error string `json:"error,omitempty"` // 止まった理由
+}
+
+// after は、通算の位置 end で終わる buf のうち、from より後ろを返す。lost は、その頭が buf に残っていないとき
+func after(buf []byte, end, from int64) ([]byte, bool) {
+	if from < 0 || from >= end {
+		return nil, false
+	}
+	if n := end - from; n <= int64(len(buf)) {
+		return buf[len(buf)-int(n):], false
+	}
+	return buf, true
+}
+
+// ShellRead は、シェルの出力のうち、通算の位置 from より後ろを、色などのエスケープの並びを除いた文字で返す。
+// from が負なら、出力は返さずに位置だけを返す
+func (a *App) ShellRead(id string, from int64) (AgentText, error) {
+	sh := a.shell(id)
+	if sh == nil {
+		return AgentText{}, errors.New("シェルが終わっています")
+	}
+	data, end := sh.Replay(false)
+	b, lost := after(data, end, from)
+	return AgentText{Text: plainText(b), End: end, Lost: lost, Fg: sh.Foreground()}, nil
+}
+
+var escSeq = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[PX^_][^\x1b]*\x1b\\|[ -/]*[0-~])`)
+
+// plainText は端末の出力から、エスケープの並びと制御文字を除く。
+// 行の途中の \r は、そのあとの文字で行を書き直したものとして、最後の \r より後ろを残す
+func plainText(b []byte) string {
+	s := escSeq.ReplaceAllString(strings.ToValidUTF8(string(b), "?"), "")
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		l = strings.TrimRight(l, "\r")
+		if j := strings.LastIndexByte(l, '\r'); j >= 0 {
+			l = l[j+1:]
+		}
+		lines[i] = strings.Map(func(r rune) rune {
+			if r < 0x20 && r != '\t' || r == 0x7f {
+				return -1
+			}
+			return r
+		}, l)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// agentLogLimit は、エージェントが始めたログの追従ごとに残しておく出力の量
+const agentLogLimit = 256 * 1024
+
+// agentLog は、エージェントが始めたログの追従の出力。LogRead で読みに来るまで残す
+type agentLog struct {
+	mu    sync.Mutex
+	buf   []byte
+	total int64
+	ended bool
+	err   string
+}
+
+func (l *agentLog) write(b []byte) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buf = append(l.buf, b...)
+	if over := len(l.buf) - agentLogLimit; over > 0 {
+		l.buf = append(l.buf[:0:0], l.buf[over:]...)
+	}
+	l.total += int64(len(b))
+}
+
+func (l *agentLog) end(msg string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.ended, l.err = true, msg
+	l.mu.Unlock()
+}
+
+// LogRead は、エージェントが LogFollow か LogStream で始めたログのうち、通算の位置 from より後ろを返す。
+// 止まったあとも、LogStop を呼ぶまでは読める
+func (a *App) LogRead(id string, from int64) (AgentText, error) {
+	fs := a.files()
+	fs.mu.Lock()
+	l := fs.logs[id]
+	fs.mu.Unlock()
+	if l == nil {
+		return AgentText{}, errors.New("このログの追従はありません")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	b, lost := after(l.buf, l.total, from)
+	return AgentText{Text: strings.ToValidUTF8(string(b), "?"), End: l.total, Lost: lost, Ended: l.ended, Error: l.err}, nil
 }

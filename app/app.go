@@ -33,12 +33,13 @@ type App struct {
 }
 
 type core struct {
-	ctx   context.Context
-	saved *store.Servers
-	vpns  *store.VPNs
-	phone *phone.Server
-	tray  *tray        // 通知領域に置かないときは nil
-	agent *http.Server // AI エージェントの窓口。開けなかったときは nil
+	ctx       context.Context
+	saved     *store.Servers
+	passwords *store.Passwords
+	vpns      *store.VPNs
+	phone     *phone.Server
+	tray      *tray        // 通知領域に置かないときは nil
+	agent     *http.Server // AI エージェントの窓口。開けなかったときは nil
 
 	mu       sync.Mutex
 	next     int
@@ -71,14 +72,15 @@ type conn struct {
 
 func NewApp() *App {
 	return &App{core: &core{
-		saved:    store.NewServers(configDir()),
-		vpns:     store.NewVPNs(configDir()),
-		servers:  map[string]*conn{},
-		shells:   map[string]*openShell{},
-		tunnels:  tunnels{m: map[string]*tunnel{}},
-		tsLogins: tsLogins{m: map[string]*tsvpn.Node{}},
-		cfLogins: cfLogins{m: map[string]string{}},
-		asks:     agentAsks{m: map[string]chan bool{}},
+		saved:     store.NewServers(configDir()),
+		passwords: store.NewPasswords(configDir()),
+		vpns:      store.NewVPNs(configDir()),
+		servers:   map[string]*conn{},
+		shells:    map[string]*openShell{},
+		tunnels:   tunnels{m: map[string]*tunnel{}},
+		tsLogins:  tsLogins{m: map[string]*tsvpn.Node{}},
+		cfLogins:  cfLogins{m: map[string]string{}},
+		asks:      agentAsks{m: map[string]chan bool{}},
 	}}
 }
 
@@ -128,6 +130,9 @@ type ConnectRequest struct {
 	VPN      string `json:"vpn"` // 通す VPN の番号。VPN なしなら空
 	// 利用者が画面で確かめたサーバーの鍵の指紋。未登録の鍵を登録するときに渡す
 	Trust string `json:"trust"`
+	// SavePassword なら、つながったときにパスワードを保存する。Password が空なら、保存したものでつなぐ。
+	// false でつながると、保存していたパスワードを消す
+	SavePassword bool `json:"savePassword"`
 }
 
 type HostKey struct {
@@ -266,6 +271,15 @@ func (a *App) Connect(req ConnectRequest) ConnectResult {
 	if err := a.checkKeyFile(req); err != nil {
 		return ConnectResult{Error: err.Error()}
 	}
+	if req.Port == 0 {
+		req.Port = 22
+	}
+	if req.SavePassword && req.Password == "" {
+		req.Password = a.savedPassword(req)
+		if req.Password == "" && req.Auth != "key" {
+			return ConnectResult{Error: "保存したパスワードがありません。パスワードを入力してください"}
+		}
+	}
 	s, r := a.dial(req)
 	if s == nil {
 		return r
@@ -285,11 +299,37 @@ func (a *App) Connect(req ConnectRequest) ConnectResult {
 	a.startMetrics(id, c, s)
 	// ほかの端末の画面にもタブを足す。開いた端末は、接続の手順を見せてから自分で足す
 	a.emitOthers("server:opened", serverInfo(id, c))
-	if _, err := a.saved.Put(store.Server{Name: req.Name, Host: req.Host, Port: req.Port, User: req.User, Auth: req.Auth, KeyFile: req.KeyFile, VPN: req.VPN}); err != nil {
+	savedID, err := a.saved.Put(store.Server{Name: req.Name, Host: req.Host, Port: req.Port, User: req.User, Auth: req.Auth, KeyFile: req.KeyFile, VPN: req.VPN, SavePassword: req.SavePassword})
+	if err != nil {
 		runtime.LogWarningf(a.ctx, "保存済みのサーバーに書けません: %v", err)
+	} else {
+		pw := ""
+		if req.SavePassword {
+			pw = req.Password
+		}
+		if err := a.passwords.Set(savedID, pw); err != nil {
+			runtime.LogWarningf(a.ctx, "パスワードを保存できません: %v", err)
+		}
 	}
 	r.ID = id
 	return r
+}
+
+// savedPassword は、同じホスト・ポート・ユーザー・VPN の保存済みのサーバーに保存したパスワード。無ければ空。
+// VPN もそろえるのは、別の VPN の先にある同じアドレスのホストへ送らないため
+func (a *App) savedPassword(req ConnectRequest) string {
+	list, _ := a.saved.List()
+	i := slices.IndexFunc(list, func(s store.Server) bool {
+		return s.SavePassword && s.Host == req.Host && s.Port == req.Port && s.User == req.User && s.VPN == req.VPN
+	})
+	if i < 0 {
+		return ""
+	}
+	pw, err := a.passwords.Get(list[i].ID)
+	if err != nil {
+		runtime.LogWarningf(a.ctx, "保存したパスワードを読めません: %v", err)
+	}
+	return pw
 }
 
 // Probe は、つないだサーバーの OS と使える機能を調べる
@@ -396,7 +436,10 @@ func (a *App) SavedServers() ([]store.Server, error) {
 }
 
 func (a *App) RemoveSavedServer(id string) error {
-	return a.saved.Remove(id)
+	if err := a.saved.Remove(id); err != nil {
+		return err
+	}
+	return a.passwords.Set(id, "")
 }
 
 func (a *App) ListDir(serverID, dir string) ([]remote.Entry, error) {
@@ -452,7 +495,7 @@ type ShellInfo struct {
 // OtherShells は、serverID で、呼んだ端末とは別の端末が開いているシェル。
 // PC で開いていたターミナルを、スマホから続けて操作するのに使う
 func (a *App) OtherShells(serverID string) []ShellInfo {
-	names := map[string]string{"": "PC"}
+	names := map[string]string{"": "PC", agentDev: "AI エージェント"}
 	for _, d := range a.phone.Devices() {
 		names[d.ID] = d.Name
 	}

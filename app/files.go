@@ -24,6 +24,7 @@ type fileState struct {
 	mu       sync.Mutex
 	follows  map[string]func()
 	archives map[string]archiveFile
+	logs     map[string]*agentLog // エージェントが始めた追従の出力
 }
 
 type archiveFile struct {
@@ -35,7 +36,7 @@ func (a *App) files() *fileState {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.fs == nil {
-		a.fs = &fileState{follows: map[string]func(){}, archives: map[string]archiveFile{}}
+		a.fs = &fileState{follows: map[string]func(){}, archives: map[string]archiveFile{}, logs: map[string]*agentLog{}}
 	}
 	return a.fs
 }
@@ -96,8 +97,19 @@ func (a *App) follow(start func(onData func([]byte), onEnd func(error)) (func(),
 	id := a.newID("l")
 	a.mu.Unlock()
 	fs := a.files()
+	// エージェントはイベントを受けられないので、出力を残して LogRead で渡す
+	var l *agentLog
+	if a.dev == agentDev {
+		l = &agentLog{}
+		fs.mu.Lock()
+		fs.logs[id] = l
+		fs.mu.Unlock()
+	}
 	stop, err := start(
-		func(b []byte) { a.emit("log:out", id, string(b)) },
+		func(b []byte) {
+			a.emit("log:out", id, string(b))
+			l.write(b)
+		},
 		func(err error) {
 			fs.mu.Lock()
 			delete(fs.follows, id)
@@ -106,9 +118,13 @@ func (a *App) follow(start func(onData func([]byte), onEnd func(error)) (func(),
 			if err != nil {
 				msg = err.Error()
 			}
+			l.end(msg)
 			a.emit("log:end", id, msg)
 		})
 	if err != nil {
+		fs.mu.Lock()
+		delete(fs.logs, id)
+		fs.mu.Unlock()
 		return "", err
 	}
 	fs.mu.Lock()
@@ -122,6 +138,7 @@ func (a *App) LogStop(id string) {
 	fs.mu.Lock()
 	stop := fs.follows[id]
 	delete(fs.follows, id)
+	delete(fs.logs, id)
 	fs.mu.Unlock()
 	if stop != nil {
 		stop()

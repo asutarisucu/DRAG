@@ -18,8 +18,8 @@ const btn = 'btn'
 
 type Step = 'wait' | 'run' | 'done' | 'fail'
 
-// 保存済みのサーバーを入力欄の中身にする。パスワードは保存しないので空にする
-const formOf = (s: store.Server) => ({ name: s.name, user: s.user, port: String(s.port), host: s.host, auth: s.auth || 'pass', password: '', keyFile: s.keyFile, vpn: s.vpn ?? '' })
+// 保存済みのサーバーを入力欄の中身にする。パスワードは画面に渡さないので空にし、保存してあれば PC の側で使う
+const formOf = (s: store.Server) => ({ name: s.name, user: s.user, port: String(s.port), host: s.host, auth: s.auth || 'pass', password: '', keyFile: s.keyFile, vpn: s.vpn ?? '', save: !!s.savePassword })
 
 // プローブの結果を「Linux · x86_64 · Ubuntu 24.04 · systemd · screen」の形にする
 export function describeInfo(info: remote.Info, t: (k: string) => string) {
@@ -46,7 +46,7 @@ export function ConnectDialog({ preset, onClose, onConnected }: {
   const [saved, setSaved] = useState<store.Server[]>([])
   // 保存済みから開いたときは、はじめからその中身を入れておく。
   // effect で入れると、入るより先にパスワードを打ったときに、打った側の古い中身で上書きされる
-  const [f, setF] = useState(() => preset ? formOf(preset) : { name: '', user: '', port: '22', host: '', auth: 'pass', password: '', keyFile: '', vpn: '' })
+  const [f, setF] = useState(() => preset ? formOf(preset) : { name: '', user: '', port: '22', host: '', auth: 'pass', password: '', keyFile: '', vpn: '', save: false })
   const [vpns, setVpns] = useState<main.VPNInfo[]>([])
   // 選んでいる保存済みの VPN は、右クリックで編集できる。スマホからは編集しない
   const [vpnMenu, setVpnMenu] = useState<{ x: number; y: number; vpn: main.VPNInfo } | null>(null)
@@ -66,6 +66,7 @@ export function ConnectDialog({ preset, onClose, onConnected }: {
   const configRef = useRef<HTMLTextAreaElement>(null)
   const vpnUserRef = useRef<HTMLInputElement>(null)
   const aborted = useRef(false)
+  const autoRun = useRef(false)
 
   const pick = (s: store.Server) => {
     setF(formOf(s))
@@ -74,7 +75,17 @@ export function ConnectDialog({ preset, onClose, onConnected }: {
 
   useEffect(() => {
     SavedServers().then(list => setSaved(list ?? []))
-    VPNs().then(list => setVpns(list ?? []))
+    VPNs().then(list => {
+      setVpns(list ?? [])
+      // パスワードを保存してある保存済みのサーバーから開いたときは、入力を待たずにつなぐ
+      // StrictMode で effect が2回走っても、1回だけつなぐ
+      if (preset?.savePassword && !autoRun.current) {
+        autoRun.current = true
+        const v = (list ?? []).find(x => x.id === preset.vpn) ?? null
+        setVia(v)
+        run('', v)
+      }
+    })
     if (preset) passRef.current?.focus()
     else hostRef.current?.focus()
   }, [preset])
@@ -82,6 +93,8 @@ export function ConnectDialog({ preset, onClose, onConnected }: {
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF({ ...f, [k]: e.target.value })
   const vpnName = (id?: string) => vpns.find(v => v.id === id)?.name ?? ''
   const name = f.name.trim() || f.host.trim()
+  // 入力中のホスト・ユーザー・ポート・VPN に、保存したパスワードがあるか
+  const hasSaved = saved.some(s => s.savePassword && s.host === f.host.trim() && s.user === f.user.trim() && String(s.port) === f.port.trim() && (s.vpn ?? '') === f.vpn)
 
   const vpnDetail = (v: main.VPNInfo, sum: { target: string; address: string }) =>
     t('vpn.detail', { type: t(`vpn.types.${v.type}`), target: sum.target, address: sum.address })
@@ -103,7 +116,7 @@ export function ConnectDialog({ preset, onClose, onConnected }: {
       }
     }
     setSsh(['run', ''])
-    const r = await Connect(new main.ConnectRequest({ name, host, user, port, auth: f.auth, password: f.password, keyFile: f.keyFile.trim(), vpn: v?.id ?? '', trust }))
+    const r = await Connect(new main.ConnectRequest({ name, host, user, port, auth: f.auth, password: f.password, keyFile: f.keyFile.trim(), vpn: v?.id ?? '', trust, savePassword: f.save }))
     if (r.hostKey) {
       setSsh(['fail', ''])
       setHostKey(r.hostKey)
@@ -254,9 +267,13 @@ export function ConnectDialog({ preset, onClose, onConnected }: {
           {f.auth === 'key'
             ? <>
               <label className="col-span-2"><span className={label}>{t('connect.keyFile')}</span><input className={input} value={f.keyFile} onChange={set('keyFile')} spellCheck={false} /></label>
-              <label className="col-span-3"><span className={label}>{t('connect.passphrase')}</span><input ref={passRef} className={input} type="password" value={f.password} onChange={set('password')} /></label>
+              <label className="col-span-3"><span className={label}>{t('connect.passphrase')}</span><input ref={passRef} className={input} type="password" value={f.password} onChange={set('password')} placeholder={f.save && hasSaved ? t('connect.useSaved') : ''} /></label>
             </>
-            : <label className="col-span-2"><span className={label}>{t('connect.password')}</span><input ref={passRef} className={input} type="password" value={f.password} onChange={set('password')} /></label>}
+            : <label className="col-span-2"><span className={label}>{t('connect.password')}</span><input ref={passRef} className={input} type="password" value={f.password} onChange={set('password')} placeholder={f.save && hasSaved ? t('connect.useSaved') : ''} /></label>}
+          <label className="col-span-3 inline-flex cursor-pointer items-center gap-1.5 text-muted select-none">
+            <input type="checkbox" className="accent-[var(--accent)]" checked={f.save} onChange={e => setF({ ...f, save: e.target.checked })} data-save-password />
+            {t(f.auth === 'key' ? 'connect.savePassphrase' : 'connect.savePassword')}
+          </label>
         </div>
         <div className="mt-[22px] flex items-center gap-2">
           <div className="flex-1" />

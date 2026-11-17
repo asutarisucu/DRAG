@@ -90,6 +90,10 @@ export function Download(arg1, arg2, arg3) {
   return window['go']['main']['App']['Download'](arg1, arg2, arg3);
 }
 
+export function DownloadTo(arg1, arg2, arg3) {
+  return window['go']['main']['App']['DownloadTo'](arg1, arg2, arg3);
+}
+
 export function EnableSudo(arg1, arg2) {
   return window['go']['main']['App']['EnableSudo'](arg1, arg2);
 }
@@ -112,6 +116,10 @@ export function LocalEntries(arg1) {
 
 export function LogFollow(arg1, arg2, arg3) {
   return window['go']['main']['App']['LogFollow'](arg1, arg2, arg3);
+}
+
+export function LogRead(arg1, arg2) {
+  return window['go']['main']['App']['LogRead'](arg1, arg2);
 }
 
 export function LogStop(arg1) {
@@ -252,6 +260,10 @@ export function ShellCwd(arg1) {
 
 export function ShellInput(arg1, arg2) {
   return window['go']['main']['App']['ShellInput'](arg1, arg2);
+}
+
+export function ShellRead(arg1, arg2) {
+  return window['go']['main']['App']['ShellRead'](arg1, arg2);
 }
 
 export function ShellReplay(arg1, arg2) {

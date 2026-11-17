@@ -134,7 +134,7 @@ func run(c *client, cmd string, args []string) int {
 		fs := flag.NewFlagSet("connect", flag.ExitOnError)
 		trust := fs.String("trust", "", "初めてのサーバーの鍵の指紋")
 		fs.Parse(args[1:])
-		out, err = c.connect(args[0], firstLine(), *trust)
+		out, err = c.connect(args[0], firstLine(), *trust, nil)
 	case "disconnect":
 		need(1)
 		withServer(args[0], func(id string) { call("Disconnect", id) })

@@ -134,7 +134,7 @@ func (a *App) VPNDetail(id string) (VPNInput, error) {
 	return in, nil
 }
 
-// UpdateVPN は保存した VPN を書き換える。種類は変えない。パスワードと事前共有キーは、空なら今のまま。
+// UpdateVPN は保存した VPN を書き換える。種類は変えない。設定・パスワード・事前共有キーは、空なら今のまま。
 // Tailscale と Cloudflare One はログインを変えず、名前だけを書き換える
 func (a *App) UpdateVPN(id string, in VPNInput) (VPNInfo, error) {
 	if err := a.vpnIdle(id); err != nil {
@@ -152,7 +152,8 @@ func (a *App) UpdateVPN(id string, in VPNInput) (VPNInfo, error) {
 	if v.PSK == "" {
 		v.PSK = old.PSK
 	}
-	if v.Type == "ts" || v.Type == "cf" {
+	// エージェントには設定を渡していないので、空で来たら今のままにする
+	if v.Type == "ts" || v.Type == "cf" || v.Config == "" {
 		v.Config = old.Config
 	}
 	sum, err := vpn.Check(v)

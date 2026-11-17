@@ -14,6 +14,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// toolCount は MCP の道具の数
+const toolCount = 66
+
 // 動いている開発用の DRAG (wails dev) につなぐテスト。DRAG_TEST_AGENT があるときだけ動く
 func needAgent(t *testing.T) string {
 	if os.Getenv("DRAG_TEST_AGENT") == "" {
@@ -68,7 +71,7 @@ func TestMCPLegacyInitialize(t *testing.T) {
 	for _, x := range tools {
 		names = append(names, x.(map[string]any)["name"].(string))
 	}
-	if len(names) != 14 || !strings.Contains(strings.Join(names, ","), "drag_phone_pair_url") {
+	if len(names) != toolCount || !strings.Contains(strings.Join(names, ","), "drag_phone_pair_url") {
 		t.Fatalf("%v", names)
 	}
 	send(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"drag_status","arguments":{}}}`)
@@ -98,7 +101,7 @@ func TestMCPWithSDKClient(t *testing.T) {
 	}
 	defer sess.Close()
 	tools, err := sess.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 14 {
+	if err != nil || len(tools.Tools) != toolCount {
 		t.Fatalf("%v %v", tools, err)
 	}
 	res, err := sess.CallTool(ctx, &mcp.CallToolParams{Name: "drag_phone_devices", Arguments: map[string]any{}})

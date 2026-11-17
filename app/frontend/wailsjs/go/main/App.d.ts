@@ -50,6 +50,8 @@ export function DockerVolumeSizes(arg1:string):Promise<Record<string, string>>;
 
 export function Download(arg1:string,arg2:string,arg3:string):Promise<string>;
 
+export function DownloadTo(arg1:string,arg2:string,arg3:string):Promise<void>;
+
 export function EnableSudo(arg1:string,arg2:string):Promise<void>;
 
 export function Exec(arg1:string,arg2:string,arg3:number):Promise<remote.ExecResult>;
@@ -61,6 +63,8 @@ export function ListDir(arg1:string,arg2:string):Promise<Array<remote.Entry>>;
 export function LocalEntries(arg1:Array<string>):Promise<Array<main.LocalEntry>>;
 
 export function LogFollow(arg1:string,arg2:string,arg3:number):Promise<string>;
+
+export function LogRead(arg1:string,arg2:number):Promise<main.AgentText>;
 
 export function LogStop(arg1:string):Promise<void>;
 
@@ -131,6 +135,8 @@ export function SetPhonePublic(arg1:boolean,arg2:number):Promise<main.PhoneState
 export function ShellCwd(arg1:string):Promise<string>;
 
 export function ShellInput(arg1:string,arg2:string):Promise<void>;
+
+export function ShellRead(arg1:string,arg2:number):Promise<main.AgentText>;
 
 export function ShellReplay(arg1:string,arg2:boolean):Promise<main.Replay>;
 

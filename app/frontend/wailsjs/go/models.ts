@@ -37,6 +37,28 @@ export namespace main {
 	        this.route = source["route"];
 	    }
 	}
+	export class AgentText {
+	    text: string;
+	    end: number;
+	    lost?: boolean;
+	    fg?: string;
+	    ended?: boolean;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new AgentText(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.text = source["text"];
+	        this.end = source["end"];
+	        this.lost = source["lost"];
+	        this.fg = source["fg"];
+	        this.ended = source["ended"];
+	        this.error = source["error"];
+	    }
+	}
 	export class ArchiveInfo {
 	    id: string;
 	    entries: archive.Entry[];
@@ -95,6 +117,7 @@ export namespace main {
 	    keyFile: string;
 	    vpn: string;
 	    trust: string;
+	    savePassword: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ConnectRequest(source);
@@ -111,6 +134,7 @@ export namespace main {
 	        this.keyFile = source["keyFile"];
 	        this.vpn = source["vpn"];
 	        this.trust = source["trust"];
+	        this.savePassword = source["savePassword"];
 	    }
 	}
 	export class HostKey {
@@ -1100,6 +1124,7 @@ export namespace store {
 	    auth: string;
 	    keyFile: string;
 	    vpn?: string;
+	    savePassword?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Server(source);
@@ -1115,6 +1140,7 @@ export namespace store {
 	        this.auth = source["auth"];
 	        this.keyFile = source["keyFile"];
 	        this.vpn = source["vpn"];
+	        this.savePassword = source["savePassword"];
 	    }
 	}
 

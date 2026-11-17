@@ -133,6 +133,7 @@ type serverInfo struct {
 
 // savedServer は DRAG に保存してあるサーバー1台
 type savedServer struct {
+	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Host    string `json:"host"`
 	Port    int    `json:"port"`
@@ -140,6 +141,8 @@ type savedServer struct {
 	Auth    string `json:"auth"`
 	KeyFile string `json:"keyFile"`
 	VPN     string `json:"vpn"`
+	// SavePassword なら、DRAG にパスワードを保存してあり、渡さなくてもつなげる
+	SavePassword bool `json:"savePassword"`
 }
 
 // server は、ID (s1 など)・名前・user@host・ホストのどれかから、つないでいるサーバーの ID を探す
@@ -170,23 +173,43 @@ func (c *client) server(ref string) (string, error) {
 	return "", fmt.Errorf("%s につながっていません。つないでいるのは %s です", ref, strings.Join(names, ", "))
 }
 
-// connect は保存済みのサーバーに、名前かホストでつなぐ。初めてのサーバーなら、鍵の指紋を返して止まる
-func (c *client) connect(name, password, trust string) (any, error) {
+// saved は、名前・ホスト・user@host のどれかに合う保存済みのサーバー。無ければ nil
+func (c *client) saved(name string) (*savedServer, error) {
 	var saved []savedServer
 	if err := c.call(&saved, "SavedServers"); err != nil {
 		return nil, err
 	}
-	var hit *savedServer
 	for i, s := range saved {
 		if s.Name == name || s.Host == name || s.User+"@"+s.Host == name {
-			hit = &saved[i]
-			break
+			return &saved[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// connect は保存済みのサーバーに、名前かホストでつなぐ。初めてのサーバーなら、鍵の指紋を返して止まる。
+// fresh を渡すと、保存済みに無いときはその設定でつなぎ、DRAG に保存する
+func (c *client) connect(name, password, trust string, fresh *savedServer) (any, error) {
+	hit, err := c.saved(name)
+	if err != nil {
+		return nil, err
+	}
+	if hit == nil && fresh != nil && fresh.Host != "" {
+		hit = fresh
+		if hit.Name == "" {
+			hit.Name = name
+		}
+		if hit.Port == 0 {
+			hit.Port = 22
+		}
+		if hit.Auth == "" {
+			hit.Auth = "pass"
 		}
 	}
 	if hit == nil {
-		return nil, fmt.Errorf("保存済みのサーバーに %s がありません。DRAG の画面で一度つなぐと保存されます", name)
+		return nil, fmt.Errorf("保存済みのサーバーに %s がありません。host と user を渡すと新しくつなげます", name)
 	}
-	if hit.Auth == "pass" && password == "" {
+	if hit.Auth == "pass" && password == "" && !hit.SavePassword {
 		return nil, fmt.Errorf("%s はパスワードでつなぐサーバーです。パスワードを渡してください", hit.Name)
 	}
 	var r struct {
@@ -199,7 +222,7 @@ func (c *client) connect(name, password, trust string) (any, error) {
 		} `json:"hostKey"`
 	}
 	req := map[string]any{"name": hit.Name, "host": hit.Host, "port": hit.Port, "user": hit.User, "auth": hit.Auth,
-		"password": password, "keyFile": hit.KeyFile, "vpn": hit.VPN, "trust": trust}
+		"password": password, "keyFile": hit.KeyFile, "vpn": hit.VPN, "trust": trust, "savePassword": hit.SavePassword}
 	if err := c.call(&r, "Connect", req); err != nil {
 		return nil, err
 	}
