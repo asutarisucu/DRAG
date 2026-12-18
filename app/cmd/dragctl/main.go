@@ -16,7 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 const usage = `dragctl は、PC で動いている DRAG を AI エージェントから操作する。
 
