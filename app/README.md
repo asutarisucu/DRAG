@@ -42,11 +42,17 @@ WebView2 が無い PC では、入れるときに Microsoft から取ってき�
 MCP のサーバーとして動かすか、同じ操作をコマンドで呼びます。
 DRAG を起動すると、設定フォルダに窓口のポートと合言葉を書いた `agent.json` ができ、`dragctl.exe` はそれを読んでつなぎます。
 
-Claude Code には、次のように MCP のサーバーとして登録します。
+Claude Code と Claude Desktop には、次のように MCP のサーバーとして登録します。
+`setup remove` は、その `dragctl.exe` を指す登録だけを消します。
+インストーラーは、最後の画面のチェックで `setup` を、アンインストールで `setup remove` を呼びます。
 
 ```
-claude mcp add --scope user drag -- D:\dev\DRAG\app\build\bin\dragctl.exe mcp
+D:\dev\DRAG\app\build\bin\dragctl.exe setup
 ```
+
+Claude Code には `claude mcp add --scope user` で登録します。
+Claude Desktop には、見つかった `claude_desktop_config.json` の `mcpServers` に書きます。
+Microsoft Store 版の Claude Desktop は、このファイルを `%LOCALAPPDATA%\Claude-Data\claude_*` に置いています。
 
 MCP の道具では、PC の画面でできる操作をそろえています。
 サーバーへの接続、ターミナル、ファイルの操作と転送、圧縮ファイル、ログ、リソース監視、サービスと Docker、VPN の設定と、スマホの登録・待ち受け・履歴です。

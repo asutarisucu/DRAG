@@ -63,6 +63,10 @@ ManifestDPIAware true
 # !insertmacro MUI_PAGE_LICENSE "resources\eula.txt" # Adds a EULA page to the installer
 !insertmacro MUI_PAGE_DIRECTORY # In which folder install page.
 !insertmacro MUI_PAGE_INSTFILES # Installing page.
+# A checkbox on the finished page registers dragctl as an MCP server for Claude Code and Claude Desktop.
+!define MUI_FINISHPAGE_SHOWREADME ""
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "$(SetupMCPText)"
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION SetupMCP
 !insertmacro MUI_PAGE_FINISH # Finished installation page.
 
 !insertmacro MUI_UNPAGE_INSTFILES # Uinstalling page
@@ -70,6 +74,8 @@ ManifestDPIAware true
 # Japanese when Windows displays in Japanese, English otherwise.
 !insertmacro MUI_LANGUAGE "Japanese"
 !insertmacro MUI_LANGUAGE "English"
+# The strings are not ASCII, so they live in a UTF-8 file.
+!include /CHARSET=UTF8 "drag_lang.nsh"
 
 ## The following two statements can be used to sign the installer and the uninstaller. The path to the binaries are provided in %1
 #!uninstfinalize 'signtool --file "%1"'
@@ -87,6 +93,11 @@ OutFile "..\..\bin\${INFO_PROJECTNAME}-${INFO_PRODUCTVERSION}-${ARCH}-installer.
   InstallDir "$PROGRAMFILES64\${INFO_COMPANYNAME}\${INFO_PRODUCTNAME}"
 !endif # Default installing folder ($PROGRAMFILES is Program Files folder).
 ShowInstDetails show # This will always show the installation details.
+
+Function SetupMCP
+    nsExec::Exec '"$INSTDIR\dragctl.exe" setup'
+    Pop $0
+FunctionEnd
 
 Function .onInit
    !insertmacro wails.checkArchitecture
@@ -116,6 +127,10 @@ Section "uninstall"
     !insertmacro wails.setShellContext
 
     RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
+
+    # Remove only the MCP registrations that point to this dragctl.
+    nsExec::Exec '"$INSTDIR\dragctl.exe" setup remove'
+    Pop $0
 
     RMDir /r $INSTDIR
 

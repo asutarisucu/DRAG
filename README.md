@@ -124,11 +124,15 @@ PC の画面でできる操作は、エージェントからもできます。
 サーバーへの接続、ターミナル、ファイルの操作と転送、ログ、リソース監視、サービスと Docker、VPN の設定です。
 スマホの登録 URL も出せます。
 
-Claude Code には次のように登録します。
+インストーラーの最後の画面で「AI エージェント (Claude Code と Claude Desktop) から DRAG を操作できるようにする」にチェックを入れておくと、Claude Code と Claude Desktop に登録されます。
+Claude Desktop は、登録のあとで起動し直すと読み込みます。
+あとから登録するときは、次のコマンドを使います。
 
 ```
-claude mcp add --scope user drag -- "C:\Program Files\asutarisucu\DRAG\dragctl.exe" mcp
+"C:\Program Files\asutarisucu\DRAG\dragctl.exe" setup
 ```
+
+アンインストールすると、この登録は消えます。
 
 エージェントが登録 URL を求めたときは、PC の画面で許すまで待ちます。
 細かい動きは [app/README.md](app/README.md#ai-エージェントから使う) にあります。

@@ -23,6 +23,8 @@ const usage = `dragctl は、PC で動いている DRAG を AI エージェン�
   dragctl [-dev] <コマンド>
 
   mcp                                   MCP のサーバーとして標準入出力で動く
+  setup [remove]                        この dragctl を Claude Code と Claude Desktop に MCP のサーバーとして登録する。
+                                        remove は、この dragctl を指す登録を消す
   status                                スマホの待ち受けと、つないでいるサーバー
   pair [public|lan]                     スマホの登録 URL を出す (省くと public)
   listen <public|lan> <on|off> [ポート]  スマホの待ち受けを切り替える
@@ -49,6 +51,10 @@ func main() {
 	if len(args) == 0 {
 		flag.Usage()
 		os.Exit(2)
+	}
+	if args[0] == "setup" {
+		setup(len(args) > 1 && args[1] == "remove")
+		return
 	}
 	c, err := open(*dev)
 	if err != nil {
