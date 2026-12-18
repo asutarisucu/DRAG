@@ -30,6 +30,22 @@ func (c *counter) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// countWriter は書いた量を数え、Progress に渡す。
+// 読む側を包むと sftp.File の WriteTo が使われず、32KB ごとに返事を待つので、受け取るときは書く側を包む
+type countWriter struct {
+	w     io.Writer
+	done  *int64
+	total int64
+	fn    Progress
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	*c.done += int64(n)
+	c.fn(*c.done, c.total)
+	return n, err
+}
+
 // LocalSize は、PC のファイルかフォルダの中身の合計の大きさ
 func LocalSize(local string) (int64, error) {
 	var total int64
@@ -117,7 +133,7 @@ func (s *Server) Download(remote, local string, fn Progress) error {
 			return err
 		}
 		defer f.Close()
-		_, err = io.Copy(out, &counter{r: f, done: &done, total: fi.Size(), fn: fn})
+		_, err = io.Copy(&countWriter{w: out, done: &done, total: fi.Size(), fn: fn}, f)
 		if cerr := out.Close(); err == nil {
 			err = cerr
 		}
@@ -170,7 +186,7 @@ func (s *Server) zipDir(remote string, w io.Writer, fn Progress) error {
 		if err != nil {
 			return err
 		}
-		_, err = io.Copy(zf, &counter{r: f, done: &done, total: total, fn: fn})
+		_, err = io.Copy(&countWriter{w: zf, done: &done, total: total, fn: fn}, f)
 		f.Close()
 		if err != nil {
 			return err
